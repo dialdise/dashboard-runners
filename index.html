@@ -4,16 +4,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard Runners</title>
-    <!-- Usamos Tailwind CSS para estilos rápidos y modernos -->
+    <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Librerías necesarias: React, ReactDOM, Babel (para JSX) y PapaParse (para CSV) -->
+    <!-- React, ReactDOM, Babel -->
     <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
     <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- PapaParse (para CSV) -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <!-- Chart.js (NUEVO: Para las gráficas) -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     
     <style>
-        /* Estilos base y para el modal */
         body { background-color: #f3f4f6; font-family: sans-serif; }
         .modal-overlay { background-color: rgba(0,0,0,0.5); }
     </style>
@@ -22,67 +24,158 @@
     <div id="root"></div>
 
     <script type="text/babel">
-        // --- CONFIGURACIÓN ---
-        // TUS ENLACES DE GOOGLE SHEETS (Ya insertados)
+        // --- CONFIGURACIÓN Y UTILIDADES ---
         const CSV_URL_STUDENTS = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT4O7QNkRhvkGUQJ9jNRb-eZr6kmQ-NDwTnNrANqUF6J7GPcpbxUN1eohNMfFhTI3Lz1D7zjOUQjt3Y/pub?output=csv";
         const CSV_URL_TRAININGS = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT4O7QNkRhvkGUQJ9jNRb-eZr6kmQ-NDwTnNrANqUF6J7GPcpbxUN1eohNMfFhTI3Lz1D7zjOUQjt3Y/pub?gid=2094045437&single=true&output=csv";
-        
-        // PIN DE SEGURIDAD (CÁMBIALO AQUÍ)
         const CORRECT_PIN = "1234"; 
+
+        // Función auxiliar para convertir fecha DD/MM/YYYY (Sheets) a objeto Date de JS
+        const parseDateStr = (dateStr) => {
+            if (!dateStr) return null;
+            const parts = dateStr.split('/');
+            if (parts.length !== 3) return null;
+            // Nota: Los meses en JS son 0-11, por eso restamos 1 al mes
+            return new Date(parts[2], parseInt(parts[1]) - 1, parts[0]);
+        };
+
+        // Función auxiliar para obtener el inicio de la semana (Lunes) de una fecha
+        const getMonday = (d) => {
+            d = new Date(d);
+            const day = d.getDay();
+            const diff = d.getDate() - day + (day === 0 ? -6 : 1); // ajustar si es domingo
+            d.setDate(diff);
+            d.setHours(0,0,0,0);
+            return d;
+        }
 
         // --- COMPONENTES ---
 
-        // 1. Pantalla de Bloqueo
+        // 1. Componente de Gráfica Semanal (NUEVO)
+        function WeeklyChart({ trainings }) {
+            const chartRef = React.useRef(null);
+            const chartInstance = React.useRef(null);
+
+            React.useEffect(() => {
+                if (!chartRef.current || trainings.length === 0) return;
+
+                // Procesar datos: Agrupar Kms por semana
+                const weeklyDataMap = new Map();
+
+                trainings.forEach(t => {
+                    const dateObj = parseDateStr(t["Fecha Entreno"]);
+                    if (dateObj && !isNaN(dateObj)) {
+                        const monday = getMonday(dateObj);
+                        // Usamos el timestamp del lunes como clave única para agrupar
+                        const weekKey = monday.getTime();
+                        const distance = parseFloat(t["Distancia (km)"]) || 0;
+                        
+                        weeklyDataMap.set(weekKey, (weeklyDataMap.get(weekKey) || 0) + distance);
+                    }
+                });
+
+                // Convertir el Map a un array ordenado por fecha
+                const sortedWeeklyData = Array.from(weeklyDataMap.entries())
+                    .sort((a, b) => a[0] - b[0]) // Ordenar por timestamp (clave)
+                    .map(([timestamp, totalKm]) => {
+                        const date = new Date(timestamp);
+                        // Formato corto para la etiqueta: "04 Jun"
+                        const label = date.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' });
+                        return { label, totalKm };
+                    });
+
+                // Tomar solo las últimas 8 semanas para que la gráfica no sea eterna
+                const recentData = sortedWeeklyData.slice(-8);
+
+                const labels = recentData.map(d => "Semana " + d.label);
+                const dataPoints = recentData.map(d => d.totalKm.toFixed(1));
+
+                // Destruir gráfica anterior si existe para evitar superposiciones
+                if (chartInstance.current) {
+                    chartInstance.current.destroy();
+                }
+
+                // Crear nueva gráfica Chart.js
+                const ctx = chartRef.current.getContext('2d');
+                chartInstance.current = new Chart(ctx, {
+                    type: 'bar',
+                    data: {
+                        labels: labels,
+                        datasets: [{
+                            label: 'Kms Totales',
+                            data: dataPoints,
+                            backgroundColor: 'rgba(34, 197, 94, 0.6)', // Verde Tailwind
+                            borderColor: 'rgba(34, 197, 94, 1)',
+                            borderWidth: 1,
+                            borderRadius: 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: '#f3f4f6' }
+                            },
+                            x: {
+                                grid: { display: false }
+                            }
+                        },
+                        plugins: {
+                            legend: { display: false }
+                        }
+                    }
+                });
+
+                // Limpieza al desmontar
+                return () => {
+                    if (chartInstance.current) chartInstance.current.destroy();
+                };
+            }, [trainings]);
+
+            if (trainings.length === 0) {
+                 return <div className="h-64 flex items-center justify-center text-gray-400">Sin datos de entrenamiento aún.</div>;
+            }
+
+            return (
+                <div className="h-64"> {/* Altura fija para la gráfica */}
+                    <canvas ref={chartRef}></canvas>
+                </div>
+            );
+        }
+
+
+        // 2. Pantalla de Bloqueo (Igual que antes)
         function LockScreen({ onUnlock }) {
             const [pin, setPin] = React.useState("");
             const [error, setError] = React.useState(false);
-
             const handleSubmit = (e) => {
                 e.preventDefault();
-                if (pin === CORRECT_PIN) {
-                    onUnlock();
-                } else {
-                    setError(true);
-                    setPin("");
-                }
+                if (pin === CORRECT_PIN) onUnlock();
+                else { setError(true); setPin(""); }
             };
-
             return (
                 <div className="min-h-screen flex items-center justify-center bg-gray-900">
                     <div className="bg-white p-8 rounded-xl shadow-2xl w-96">
                         <h2 className="text-2xl font-bold mb-6 text-center text-gray-800">Seguridad del Dashboard</h2>
-                        <p className="mb-4 text-gray-600 text-center">Introduce el PIN de 4 dígitos</p>
                         <form onSubmit={handleSubmit} className="space-y-4">
-                            <input 
-                                type="password" 
-                                maxLength="4"
-                                value={pin}
-                                onChange={(e) => {setPin(e.target.value); setError(false);}}
-                                className="w-full text-center text-3xl tracking-widest border-2 border-gray-300 rounded-lg p-4 focus:border-green-500 focus:outline-none"
-                                placeholder="••••"
-                            />
+                            <input type="password" maxLength="4" value={pin} onChange={(e) => {setPin(e.target.value); setError(false);}} className="w-full text-center text-3xl tracking-widest border-2 border-gray-300 rounded-lg p-4 focus:border-green-500 focus:outline-none" placeholder="••••" />
                             {error && <p className="text-red-500 text-center">PIN incorrecto</p>}
-                            <button type="submit" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-lg transition">
-                                Desbloquear
-                            </button>
+                            <button type="submit" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-lg transition">Desbloquear</button>
                         </form>
                     </div>
                 </div>
             );
         }
 
-        // 2. Modal de Detalle del Estudiante
+        // 3. Modal de Detalle (Igual que antes)
         function StudentModal({ student, trainings, onClose }) {
              if (!student) return null;
-
-             // Filtrar entrenamientos de este estudiante
              const studentTrainings = trainings.filter(t => t["ID Estudiante"] === student["ID Único"]);
-             // Obtener últimas molestias
              const recentIssues = studentTrainings
                 .filter(t => t["Molestias Post-Entreno"] && t["Molestias Post-Entreno"].length > 2)
                 .slice(0, 3)
                 .map(t => `${t["Fecha Entreno"]}: ${t["Molestias Post-Entreno"]}`);
-
             const whatsappLink = `https://wa.me/51${student["Teléfono (con 51)"]}`;
 
             return (
@@ -91,7 +184,6 @@
                         <button onClick={onClose} className="absolute top-4 right-4 text-gray-500 hover:text-gray-800">
                             <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
                         </button>
-                        
                         <div className="p-8">
                             <div className="flex items-center space-x-4 mb-6">
                                 <div className="h-20 w-20 rounded-full bg-green-100 flex items-center justify-center text-green-600 text-2xl font-bold">
@@ -100,35 +192,24 @@
                                 <div>
                                     <h2 className="text-3xl font-bold text-gray-800">{student["Nombre Completo"]}</h2>
                                     <p className="text-gray-500">ID: {student["ID Único"]} | Edad: {student["Edad"]}</p>
-                                    <span className={`px-3 py-1 rounded-full text-sm font-medium mt-2 inline-block ${student.Estado === 'Activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                                        {student.Estado}
-                                    </span>
+                                    <span className={`px-3 py-1 rounded-full text-sm font-medium mt-2 inline-block ${student.Estado === 'Activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>{student.Estado}</span>
                                 </div>
                             </div>
-
                             <a href={whatsappLink} target="_blank" rel="noopener noreferrer" className="block w-full text-center bg-green-500 hover:bg-green-600 text-white font-bold py-3 rounded-xl mb-6 transition flex items-center justify-center">
                                 <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-3.582 8-8 8a8.001 8.001 0 01-4.33-1.25L4 21l1.75-4.67A8 8 0 012 12c0-4.418 3.582-8 8-8s8 3.582 8 8z" /></svg>
                                 Enviar WhatsApp (+51 {student["Teléfono (con 51)"]})
                             </a>
-
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                 <div className="bg-gray-50 p-4 rounded-xl">
-                                    <h3 className="font-bold text-lg mb-3 text-gray-700">Suscripción y Pagos</h3>
+                                    <h3 className="font-bold text-lg mb-3 text-gray-700">Suscripción</h3>
                                     <p><strong>Inicio:</strong> {student["Inicio Suscripción"]}</p>
-                                    <p className="text-xl mt-2"><strong>Pago Mensual:</strong> S/ {student["Pago Mensual (S/)"]}</p>
-                                    <p><strong>Cumpleaños:</strong> {student["Fecha Nacimiento"]}</p>
+                                    <p className="text-xl mt-2"><strong>Pago:</strong> S/ {student["Pago Mensual (S/)"]}</p>
                                 </div>
                                 <div className="bg-gray-50 p-4 rounded-xl">
-                                    <h3 className="font-bold text-lg mb-3 text-gray-700">Salud y Asistencia</h3>
+                                    <h3 className="font-bold text-lg mb-3 text-gray-700">Salud</h3>
                                     <p className="mb-2"><strong>Preexistente:</strong> {student["Condiciones Médicas Preexistentes"] || "Ninguna"}</p>
-                                    <strong>Últimas Molestias Reportadas:</strong>
-                                    {recentIssues.length > 0 ? (
-                                        <ul className="list-disc pl-5 mt-1 text-sm text-red-600">
-                                            {recentIssues.map((issue, idx) => <li key={idx}>{issue}</li>)}
-                                        </ul>
-                                    ) : (
-                                        <p className="text-sm text-gray-500 mt-1">Sin reportes recientes.</p>
-                                    )}
+                                    <strong>Últimas Molestias:</strong>
+                                    {recentIssues.length > 0 ? (<ul className="list-disc pl-5 mt-1 text-sm text-red-600">{recentIssues.map((issue, idx) => <li key={idx}>{issue}</li>)}</ul>) : (<p className="text-sm text-gray-500 mt-1">Sin reportes recientes.</p>)}
                                 </div>
                             </div>
                         </div>
@@ -137,7 +218,7 @@
             );
         }
 
-        // 3. Componente de Tarjeta Resumen
+        // 4. Tarjeta Resumen (Igual que antes)
         function SummaryCard({ title, value, subtitle, iconBg, textColor }) {
             return (
                 <div className={`bg-white p-6 rounded-2xl shadow-sm`}>
@@ -160,100 +241,82 @@
             const [trainings, setTrainings] = React.useState([]);
             const [loading, setLoading] = React.useState(false);
             const [selectedStudent, setSelectedStudent] = React.useState(null);
+            const now = new Date();
 
-            // Función para cargar datos de Google Sheets
             const fetchData = async () => {
                 setLoading(true);
                 try {
-                    // Usamos Promise.all para cargar ambos CSVs en paralelo
                     const [studentsResponse, trainingsResponse] = await Promise.all([
                         new Promise(resolve => Papa.parse(CSV_URL_STUDENTS, { download: true, header: true, complete: resolve })),
                         new Promise(resolve => Papa.parse(CSV_URL_TRAININGS, { download: true, header: true, complete: resolve }))
                     ]);
-
-                    // Filtramos filas vacías que a veces genera Sheets
                     setStudents(studentsResponse.data.filter(row => row["ID Único"]));
                     setTrainings(trainingsResponse.data.filter(row => row["ID Estudiante"]));
                     setLoading(false);
                 } catch (error) {
-                    console.error("Error cargando datos:", error);
-                    alert("Error al cargar los datos de Google Sheets. Verifica los enlaces.");
-                    setLoading(false);
+                    console.error("Error:", error); alert("Error al cargar datos."); setLoading(false);
                 }
             };
 
-            // Cargar datos cuando se desbloquea
-            React.useEffect(() => {
-                if (!isLocked) {
-                    fetchData();
-                }
-            }, [isLocked]);
+            React.useEffect(() => { if (!isLocked) fetchData(); }, [isLocked]);
 
-            // --- Cálculos para el Dashboard ---
+            // --- CÁLCULOS AVANZADOS ---
             const activeStudentsCount = students.filter(s => s.Estado === 'Activo').length;
             
-            // Calcular Kms totales (simple, suma todo lo que hay en la hoja de entrenos)
-            // Nota: Para un cálculo real de "este mes", necesitaríamos lógica de fechas más compleja.
-            // Por ahora, sumamos el total histórico como ejemplo.
-            const totalKms = trainings.reduce((sum, t) => sum + (parseFloat(t["Distancia (km)"]) || 0), 0).toFixed(1);
+            // Cálculo de Kms del MES ACTUAL (NUEVO)
+            const currentMonthKms = trainings.reduce((sum, t) => {
+                const tDate = parseDateStr(t["Fecha Entreno"]);
+                // Si la fecha es válida Y es el mismo mes Y es el mismo año que hoy
+                if (tDate && tDate.getMonth() === now.getMonth() && tDate.getFullYear() === now.getFullYear()) {
+                    return sum + (parseFloat(t["Distancia (km)"]) || 0);
+                }
+                return sum;
+            }, 0).toFixed(1);
+            
+            // Mes actual en texto (ej. "Junio")
+            const currentMonthName = now.toLocaleString('es-ES', { month: 'long' });
+
             const totalSessions = trainings.length;
             const injuredCount = students.filter(s => s.Estado === 'Lesionado').length;
 
-            // --- Renderizado ---
-
-            if (isLocked) {
-                return <LockScreen onUnlock={() => setIsLocked(false)} />;
-            }
-
-            if (loading) {
-                return (
-                     <div className="min-h-screen flex items-center justify-center bg-gray-100">
-                        <p className="text-2xl text-gray-600 animate-pulse">Cargando datos de corredores...</p>
-                    </div>
-                );
-            }
+            if (isLocked) return <LockScreen onUnlock={() => setIsLocked(false)} />;
+            if (loading) return <div className="min-h-screen flex items-center justify-center bg-gray-100"><p className="text-2xl text-gray-600 animate-pulse">Cargando datos...</p></div>;
 
             return (
                 <div className="flex min-h-screen">
-                    {/* Sidebar simple */}
+                    {/* Sidebar (Simplificado) */}
                     <aside className="w-64 bg-white shadow-md hidden md:block p-6">
-                        <h1 className="text-2xl font-bold text-green-600 mb-10 flex items-center">
-                            <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 mr-2" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clipRule="evenodd" /></svg>
-                            RunnerDash
-                        </h1>
+                        <h1 className="text-2xl font-bold text-green-600 mb-10 flex items-center">RunningTeam</h1>
                         <nav className="space-y-4 text-gray-600">
                             <a href="#" className="flex items-center space-x-3 bg-green-50 text-green-600 p-3 rounded-xl font-medium">
                                 <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" /></svg>
                                 <span>Dashboard</span>
                             </a>
-                            {/* Otros enlaces inactivos para visual */}
-                            <div className="flex items-center space-x-3 p-3 rounded-xl opacity-50 cursor-not-allowed"><svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" /></svg><span>Estudiantes</span></div>
-                            <div className="flex items-center space-x-3 p-3 rounded-xl opacity-50 cursor-not-allowed"><svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg><span>Analíticas</span></div>
                         </nav>
-                        <button onClick={() => setIsLocked(true)} className="mt-20 flex items-center space-x-3 p-3 text-red-500 hover:bg-red-50 w-full rounded-xl transition">
-                             <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
-                             <span>Bloquear</span>
-                        </button>
                     </aside>
 
                     {/* Contenido Principal */}
                     <main className="flex-1 p-8 overflow-y-auto">
                         <header className="flex justify-between items-center mb-8">
                             <div>
-                                <h2 className="text-3xl font-bold text-gray-800">Panel de Control</h2>
+                                <h2 className="text-3xl font-bold text-gray-800">Hola, Entrenador</h2>
                                 <p className="text-gray-500">Resumen de rendimiento y estado del equipo.</p>
                             </div>
                             <div className="flex items-center space-x-4">
-                                <span className="text-sm text-gray-600 bg-white px-4 py-2 rounded-full shadow-sm">📅 Hoy: {new Date().toLocaleDateString('es-ES')}</span>
-                                <div className="h-10 w-10 bg-green-500 rounded-full flex items-center justify-center text-white font-bold">COACH</div>
+                                <span className="text-sm text-gray-600 bg-white px-4 py-2 rounded-full shadow-sm">📅 Hoy: {now.toLocaleDateString('es-ES')}</span>
+                                {/* CORRECCIÓN VISUAL 1: Icono en vez de texto COACH */}
+                                <div className="h-10 w-10 bg-green-500 rounded-full flex items-center justify-center text-white">
+                                    <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" /></svg>
+                                </div>
                             </div>
                         </header>
 
                         {/* Tarjetas Superiores */}
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-                            <SummaryCard title="Estudiantes Activos" value={activeStudentsCount} subtitle="En base a la hoja de cálculo" iconBg="bg-green-100" textColor="text-green-800" />
-                            <SummaryCard title="Kms Totales Registrados" value={`${totalKms} km`} subtitle="Suma histórica de entrenos" iconBg="bg-blue-100" textColor="text-blue-800" />
-                            <SummaryCard title="Sesiones Totales" value={totalSessions} subtitle="Entrenamientos cargados" iconBg="bg-purple-100" textColor="text-purple-800" />
+                            <SummaryCard title="Estudiantes Activos" value={activeStudentsCount} subtitle="Total en plantilla" iconBg="bg-green-100" textColor="text-green-800" />
+                            {/* Tarjeta Actualizada: Kms del Mes Actual */}
+                            <SummaryCard title={`Kms en ${currentMonthName}`} value={`${currentMonthKms} km`} subtitle="Acumulado este mes" iconBg="bg-blue-100" textColor="text-blue-800" />
+                            <SummaryCard title="Sesiones Totales" value={totalSessions} subtitle="Histórico de entrenos" iconBg="bg-purple-100" textColor="text-purple-800" />
                             <SummaryCard title="Estudiantes Lesionados" value={injuredCount} subtitle="Requieren atención" iconBg="bg-red-100" textColor="text-red-800" />
                         </div>
 
@@ -261,7 +324,7 @@
                             {/* Sección Izquierda: Lista de Estudiantes */}
                             <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm p-6">
                                 <div className="flex justify-between items-center mb-6">
-                                    <h3 className="text-xl font-bold text-gray-800">Equipo de Corredores</h3>
+                                    <h3 className="text-xl font-bold text-gray-800">Equipo</h3>
                                     <span className="text-sm text-gray-500">{students.length} miembros</span>
                                 </div>
                                 <div className="overflow-y-auto max-h-96">
@@ -271,7 +334,6 @@
                                                 <th className="pb-3 font-medium">Nombre</th>
                                                 <th className="pb-3 font-medium">ID</th>
                                                 <th className="pb-3 font-medium">Estado</th>
-                                                <th className="pb-3 font-medium">Pago Mensual</th>
                                                 <th className="pb-3 font-medium">Acción</th>
                                             </tr>
                                         </thead>
@@ -290,15 +352,7 @@
                                                             {student.Estado}
                                                         </span>
                                                     </td>
-                                                    <td className="py-4 text-gray-600 font-medium">S/ {student["Pago Mensual (S/)"]}</td>
-                                                    <td className="py-4">
-                                                        <button 
-                                                            onClick={() => setSelectedStudent(student)}
-                                                            className="text-green-600 hover:text-green-800 text-sm font-medium"
-                                                        >
-                                                            Ver Perfil
-                                                        </button>
-                                                    </td>
+                                                    <td className="py-4"><button onClick={() => setSelectedStudent(student)} className="text-green-600 hover:text-green-800 text-sm font-medium">Ver Perfil</button></td>
                                                 </tr>
                                             ))}
                                         </tbody>
@@ -306,14 +360,12 @@
                                 </div>
                             </div>
 
-                            {/* Sección Derecha: Resumen Rápido */}
+                            {/* Sección Derecha: Gráfica */}
                             <div className="space-y-8">
-                                {/* Placeholder para gráfica futura */}
                                 <div className="bg-white rounded-2xl shadow-sm p-6">
-                                    <h3 className="text-xl font-bold text-gray-800 mb-4">Progreso Reciente</h3>
-                                    <div className="h-48 bg-gray-100 rounded-xl flex items-center justify-center text-gray-400">
-                                        (Gráfica de Kms Semanales en desarrollo...)
-                                    </div>
+                                    <h3 className="text-xl font-bold text-gray-800 mb-4">Kms por Semana</h3>
+                                    {/* CORRECCIÓN VISUAL 2 Y FUNCIONALIDAD 2: Gráfica real con padding correcto */}
+                                    <WeeklyChart trainings={trainings} />
                                 </div>
 
                                 <div className="bg-white rounded-2xl shadow-sm p-6">
@@ -324,19 +376,11 @@
                         </div>
                     </main>
                     
-                    {/* Modal Pop-up */}
-                    {selectedStudent && (
-                        <StudentModal 
-                            student={selectedStudent} 
-                            trainings={trainings}
-                            onClose={() => setSelectedStudent(null)} 
-                        />
-                    )}
+                    {selectedStudent && <StudentModal student={selectedStudent} trainings={trainings} onClose={() => setSelectedStudent(null)} />}
                 </div>
             );
         }
 
-        // Renderizar la aplicación
         const root = ReactDOM.createRoot(document.getElementById('root'));
         root.render(<App />);
     </script>
