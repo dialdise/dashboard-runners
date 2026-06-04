@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Runners</title>
+    <!-- Usamos Tailwind CSS para estilos rápidos y modernos -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Librerías necesarias: React, ReactDOM, Babel (para JSX) y PapaParse (para CSV) -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    
+    <style>
+        /* Estilos base y para el modal */
+        body { background-color: #f3f4f6; font-family: sans-serif; }
+        .modal-overlay { background-color: rgba(0,0,0,0.5); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // --- CONFIGURACIÓN ---
+        // TUS ENLACES DE GOOGLE SHEETS (Ya insertados)
+        const CSV_URL_STUDENTS = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT4O7QNkRhvkGUQJ9jNRb-eZr6kmQ-NDwTnNrANqUF6J7GPcpbxUN1eohNMfFhTI3Lz1D7zjOUQjt3Y/pub?output=csv";
+        const CSV_URL_TRAININGS = "https://docs.google.com/spreadsheets/d/e/2PACX-1vT4O7QNkRhvkGUQJ9jNRb-eZr6kmQ-NDwTnNrANqUF6J7GPcpbxUN1eohNMfFhTI3Lz1D7zjOUQjt3Y/pub?gid=2094045437&single=true&output=csv";
+        
+        // PIN DE SEGURIDAD (CÁMBIALO AQUÍ)
+        const CORRECT_PIN = "1234"; 
+
+        // --- COMPONENTES ---
+
+        // 1. Pantalla de Bloqueo
+        function LockScreen({ onUnlock }) {
+            const [pin, setPin] = React.useState("");
+            const [error, setError] = React.useState(false);
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if (pin === CORRECT_PIN) {
+                    onUnlock();
+                } else {
+                    setError(true);
+                    setPin("");
+                }
+            };
+
+            return (
+                <div className="min-h-screen flex items-center justify-center bg-gray-900">
+                    <div className="bg-white p-8 rounded-xl shadow-2xl w-96">
+                        <h2 className="text-2xl font-bold mb-6 text-center text-gray-800">Seguridad del Dashboard</h2>
+                        <p className="mb-4 text-gray-600 text-center">Introduce el PIN de 4 dígitos</p>
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <input 
+                                type="password" 
+                                maxLength="4"
+                                value={pin}
+                                onChange={(e) => {setPin(e.target.value); setError(false);}}
+                                className="w-full text-center text-3xl tracking-widest border-2 border-gray-300 rounded-lg p-4 focus:border-green-500 focus:outline-none"
+                                placeholder="••••"
+                            />
+                            {error && <p className="text-red-500 text-center">PIN incorrecto</p>}
+                            <button type="submit" className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-3 rounded-lg transition">
+                                Desbloquear
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            );
+        }
+
+        // 2. Modal de Detalle del Estudiante
+        function StudentModal({ student, trainings, onClose }) {
+             if (!student) return null;
+
+             // Filtrar entrenamientos de este estudiante
+             const studentTrainings = trainings.filter(t => t["ID Estudiante"] === student["ID Único"]);
+             // Obtener últimas molestias
+             const recentIssues = studentTrainings
+                .filter(t => t["Molestias Post-Entreno"] && t["Molestias Post-Entreno"].length > 2)
+                .slice(0, 3)
+                .map(t => `${t["Fecha Entreno"]}: ${t["Molestias Post-Entreno"]}`);
+
+            const whatsappLink = `https://wa.me/51${student["Teléfono (con 51)"]}`;
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center modal-overlay px-4">
+                    <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden relative">
+                        <button onClick={onClose} className="absolute top-4 right-4 text-gray-500 hover:text-gray-800">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                        </button>
+                        
+                        <div className="p-8">
+                            <div className="flex items-center space-x-4 mb-6">
+                                <div className="h-20 w-20 rounded-full bg-green-100 flex items-center justify-center text-green-600 text-2xl font-bold">
+                                    {student["Nombre Completo"].charAt(0)}
+                                </div>
+                                <div>
+                                    <h2 className="text-3xl font-bold text-gray-800">{student["Nombre Completo"]}</h2>
+                                    <p className="text-gray-500">ID: {student["ID Único"]} | Edad: {student["Edad"]}</p>
+                                    <span className={`px-3 py-1 rounded-full text-sm font-medium mt-2 inline-block ${student.Estado === 'Activo' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                                        {student.Estado}
+                                    </span>
+                                </div>
+                            </div>
+
+                            <a href={whatsappLink} target="_blank" rel="noopener noreferrer" className="block w-full text-center bg-green-500 hover:bg-green-600 text-white font-bold py-3 rounded-xl mb-6 transition flex items-center justify-center">
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 mr-2" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-3.582 8-8 8a8.001 8.001 0 01-4.33-1.25L4 21l1.75-4.67A8 8 0 012 12c0-4.418 3.582-8 8-8s8 3.582 8 8z" /></svg>
+                                Enviar WhatsApp (+51 {student["Teléfono (con 51)"]})
+                            </a>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                <div className="bg-gray-50 p-4 rounded-xl">
+                                    <h3 className="font-bold text-lg mb-3 text-gray-700">Suscripción y Pagos</h3>
+                                    <p><strong>Inicio:</strong> {student["Inicio Suscripción"]}</p>
+                                    <p className="text-xl mt-2"><strong>Pago Mensual:</strong> S/ {student["Pago Mensual (S/)"]}</p>
+                                    <p><strong>Cumpleaños:</strong> {student["Fecha Nacimiento"]}</p>
+                                </div>
+                                <div className="bg-gray-50 p-4 rounded-xl">
+                                    <h3 className="font-bold text-lg mb-3 text-gray-700">Salud y Asistencia</h3>
+                                    <p className="mb-2"><strong>Preexistente:</strong> {student["Condiciones Médicas Preexistentes"] || "Ninguna"}</p>
+                                    <strong>Últimas Molestias Reportadas:</strong>
+                                    {recentIssues.length > 0 ? (
+                                        <ul className="list-disc pl-5 mt-1 text-sm text-red-600">
+                                            {recentIssues.map((issue, idx) => <li key={idx}>{issue}</li>)}
+                                        </ul>
+                                    ) : (
+                                        <p className="text-sm text-gray-500 mt-1">Sin reportes recientes.</p>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // 3. Componente de Tarjeta Resumen
+        function SummaryCard({ title, value, subtitle, iconBg, textColor }) {
+            return (
+                <div className={`bg-white p-6 rounded-2xl shadow-sm`}>
+                    <h3 className="text-gray-500 text-sm mb-2 font-medium">{title}</h3>
+                    <div className="flex items-end justify-between">
+                        <p className={`text-4xl font-bold ${textColor}`}>{value}</p>
+                        <div className={`p-2 rounded-full ${iconBg}`}>
+                             <svg xmlns="http://www.w3.org/2000/svg" className={`h-6 w-6 ${textColor}`} fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" /></svg>
+                        </div>
+                    </div>
+                    <p className="text-sm text-gray-400 mt-2">{subtitle}</p>
+                </div>
+            );
+        }
+
+        // --- APLICACIÓN PRINCIPAL ---
+        function App() {
+            const [isLocked, setIsLocked] = React.useState(true);
+            const [students, setStudents] = React.useState([]);
+            const [trainings, setTrainings] = React.useState([]);
+            const [loading, setLoading] = React.useState(false);
+            const [selectedStudent, setSelectedStudent] = React.useState(null);
+
+            // Función para cargar datos de Google Sheets
+            const fetchData = async () => {
+                setLoading(true);
+                try {
+                    // Usamos Promise.all para cargar ambos CSVs en paralelo
+                    const [studentsResponse, trainingsResponse] = await Promise.all([
+                        new Promise(resolve => Papa.parse(CSV_URL_STUDENTS, { download: true, header: true, complete: resolve })),
+                        new Promise(resolve => Papa.parse(CSV_URL_TRAININGS, { download: true, header: true, complete: resolve }))
+                    ]);
+
+                    // Filtramos filas vacías que a veces genera Sheets
+                    setStudents(studentsResponse.data.filter(row => row["ID Único"]));
+                    setTrainings(trainingsResponse.data.filter(row => row["ID Estudiante"]));
+                    setLoading(false);
+                } catch (error) {
+                    console.error("Error cargando datos:", error);
+                    alert("Error al cargar los datos de Google Sheets. Verifica los enlaces.");
+                    setLoading(false);
+                }
+            };
+
+            // Cargar datos cuando se desbloquea
+            React.useEffect(() => {
+                if (!isLocked) {
+                    fetchData();
+                }
+            }, [isLocked]);
+
+            // --- Cálculos para el Dashboard ---
+            const activeStudentsCount = students.filter(s => s.Estado === 'Activo').length;
+            
+            // Calcular Kms totales (simple, suma todo lo que hay en la hoja de entrenos)
+            // Nota: Para un cálculo real de "este mes", necesitaríamos lógica de fechas más compleja.
+            // Por ahora, sumamos el total histórico como ejemplo.
+            const totalKms = trainings.reduce((sum, t) => sum + (parseFloat(t["Distancia (km)"]) || 0), 0).toFixed(1);
+            const totalSessions = trainings.length;
+            const injuredCount = students.filter(s => s.Estado === 'Lesionado').length;
+
+            // --- Renderizado ---
+
+            if (isLocked) {
+                return <LockScreen onUnlock={() => setIsLocked(false)} />;
+            }
+
+            if (loading) {
+                return (
+                     <div className="min-h-screen flex items-center justify-center bg-gray-100">
+                        <p className="text-2xl text-gray-600 animate-pulse">Cargando datos de corredores...</p>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="flex min-h-screen">
+                    {/* Sidebar simple */}
+                    <aside className="w-64 bg-white shadow-md hidden md:block p-6">
+                        <h1 className="text-2xl font-bold text-green-600 mb-10 flex items-center">
+                            <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 mr-2" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clipRule="evenodd" /></svg>
+                            RunnerDash
+                        </h1>
+                        <nav className="space-y-4 text-gray-600">
+                            <a href="#" className="flex items-center space-x-3 bg-green-50 text-green-600 p-3 rounded-xl font-medium">
+                                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" /></svg>
+                                <span>Dashboard</span>
+                            </a>
+                            {/* Otros enlaces inactivos para visual */}
+                            <div className="flex items-center space-x-3 p-3 rounded-xl opacity-50 cursor-not-allowed"><svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" /></svg><span>Estudiantes</span></div>
+                            <div className="flex items-center space-x-3 p-3 rounded-xl opacity-50 cursor-not-allowed"><svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg><span>Analíticas</span></div>
+                        </nav>
+                        <button onClick={() => setIsLocked(true)} className="mt-20 flex items-center space-x-3 p-3 text-red-500 hover:bg-red-50 w-full rounded-xl transition">
+                             <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" /></svg>
+                             <span>Bloquear</span>
+                        </button>
+                    </aside>
+
+                    {/* Contenido Principal */}
+                    <main className="flex-1 p-8 overflow-y-auto">
+                        <header className="flex justify-between items-center mb-8">
+                            <div>
+                                <h2 className="text-3xl font-bold text-gray-800">Panel de Control</h2>
+                                <p className="text-gray-500">Resumen de rendimiento y estado del equipo.</p>
+                            </div>
+                            <div className="flex items-center space-x-4">
+                                <span className="text-sm text-gray-600 bg-white px-4 py-2 rounded-full shadow-sm">📅 Hoy: {new Date().toLocaleDateString('es-ES')}</span>
+                                <div className="h-10 w-10 bg-green-500 rounded-full flex items-center justify-center text-white font-bold">COACH</div>
+                            </div>
+                        </header>
+
+                        {/* Tarjetas Superiores */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                            <SummaryCard title="Estudiantes Activos" value={activeStudentsCount} subtitle="En base a la hoja de cálculo" iconBg="bg-green-100" textColor="text-green-800" />
+                            <SummaryCard title="Kms Totales Registrados" value={`${totalKms} km`} subtitle="Suma histórica de entrenos" iconBg="bg-blue-100" textColor="text-blue-800" />
+                            <SummaryCard title="Sesiones Totales" value={totalSessions} subtitle="Entrenamientos cargados" iconBg="bg-purple-100" textColor="text-purple-800" />
+                            <SummaryCard title="Estudiantes Lesionados" value={injuredCount} subtitle="Requieren atención" iconBg="bg-red-100" textColor="text-red-800" />
+                        </div>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                            {/* Sección Izquierda: Lista de Estudiantes */}
+                            <div className="lg:col-span-2 bg-white rounded-2xl shadow-sm p-6">
+                                <div className="flex justify-between items-center mb-6">
+                                    <h3 className="text-xl font-bold text-gray-800">Equipo de Corredores</h3>
+                                    <span className="text-sm text-gray-500">{students.length} miembros</span>
+                                </div>
+                                <div className="overflow-y-auto max-h-96">
+                                    <table className="w-full text-left">
+                                        <thead>
+                                            <tr className="text-gray-400 border-b">
+                                                <th className="pb-3 font-medium">Nombre</th>
+                                                <th className="pb-3 font-medium">ID</th>
+                                                <th className="pb-3 font-medium">Estado</th>
+                                                <th className="pb-3 font-medium">Pago Mensual</th>
+                                                <th className="pb-3 font-medium">Acción</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {students.map((student, index) => (
+                                                <tr key={index} className="border-b last:border-b-0 hover:bg-gray-50 transition">
+                                                    <td className="py-4 flex items-center font-medium text-gray-800">
+                                                        <div className="h-8 w-8 rounded-full bg-gray-200 mr-3 flex items-center justify-center text-sm font-bold text-gray-600">
+                                                            {student["Nombre Completo"] ? student["Nombre Completo"].charAt(0) : '?'}
+                                                        </div>
+                                                        {student["Nombre Completo"]}
+                                                    </td>
+                                                    <td className="py-4 text-gray-500">{student["ID Único"]}</td>
+                                                    <td className="py-4">
+                                                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${student.Estado === 'Activo' ? 'bg-green-100 text-green-800' : student.Estado === 'Lesionado' ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-800'}`}>
+                                                            {student.Estado}
+                                                        </span>
+                                                    </td>
+                                                    <td className="py-4 text-gray-600 font-medium">S/ {student["Pago Mensual (S/)"]}</td>
+                                                    <td className="py-4">
+                                                        <button 
+                                                            onClick={() => setSelectedStudent(student)}
+                                                            className="text-green-600 hover:text-green-800 text-sm font-medium"
+                                                        >
+                                                            Ver Perfil
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            {/* Sección Derecha: Resumen Rápido */}
+                            <div className="space-y-8">
+                                {/* Placeholder para gráfica futura */}
+                                <div className="bg-white rounded-2xl shadow-sm p-6">
+                                    <h3 className="text-xl font-bold text-gray-800 mb-4">Progreso Reciente</h3>
+                                    <div className="h-48 bg-gray-100 rounded-xl flex items-center justify-center text-gray-400">
+                                        (Gráfica de Kms Semanales en desarrollo...)
+                                    </div>
+                                </div>
+
+                                <div className="bg-white rounded-2xl shadow-sm p-6">
+                                    <h3 className="text-xl font-bold text-gray-800 mb-4">Recordatorios</h3>
+                                    <p className="text-sm text-gray-500">Revisa la pestaña "ENTRENAMIENTOS" en Google Sheets para ver las últimas molestias reportadas.</p>
+                                </div>
+                            </div>
+                        </div>
+                    </main>
+                    
+                    {/* Modal Pop-up */}
+                    {selectedStudent && (
+                        <StudentModal 
+                            student={selectedStudent} 
+                            trainings={trainings}
+                            onClose={() => setSelectedStudent(null)} 
+                        />
+                    )}
+                </div>
+            );
+        }
+
+        // Renderizar la aplicación
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
